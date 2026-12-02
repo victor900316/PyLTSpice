@@ -112,33 +112,71 @@ class RC2ParameterEnv(gym.Env):
         return state
 
     # 10. 重設環境
-    
     def reset(self, *, seed=None, options=None):
 
         super().reset(seed=seed)
 
-    # 隨機產生 R1：1000～5000Ω
-    # 每次間隔 200Ω
-        self.resistor = int(
-        self.np_random.integers(5, 26) * 200
-    )
+        options = options or {}
 
-    # 隨機產生 C1：5～20µF
-    # 每次間隔 1µF
-        self.capacitance_uf = int(
-        self.np_random.integers(5, 21)
-    )
+        # 情況 1：測試時指定 R、C
+        if "initial_resistor" in options and "initial_capacitance_uf" in options:
+
+            self.resistor = int(options["initial_resistor"])
+            self.capacitance_uf = int(options["initial_capacitance_uf"])
+
+            if not (
+                self.min_r <= self.resistor <= self.max_r
+                and (self.resistor - self.min_r) % 200 == 0
+                and self.min_c <= self.capacitance_uf <= self.max_c
+            ):
+                raise ValueError("指定的 R、C 超出允許範圍或步距")
+
+        # 情況 2：訓練時隨機產生初始狀態
+        else:
+
+            while True:
+                self.resistor = int(
+                    self.np_random.integers(5, 26) * 200
+                )
+
+                self.capacitance_uf = int(
+                    self.np_random.integers(5, 21)
+                )
+
+                voltage = self.calculate_vout()
+
+                # 避免抽到已經成功的狀態
+                success = (
+                    abs(voltage - self.target_voltage) <= 0.1
+                    and self.capacitance_uf <= 8
+                )
+
+                if not success:
+                    break
 
         self.steps = 0
 
         state = self.get_state()
 
-    # 確認 State 沒有超出 Observation Space
         assert self.observation_space.contains(state), \
-        "State 超出 Observation Space 範圍"
+            "State 超出 Observation Space 範圍"
 
-        return state, {}
+        initial_error = abs(
+            self.calculate_vout() - self.target_voltage
+        )
 
+        initial_success = (
+            initial_error <= 0.1
+            and self.capacitance_uf <= 8
+        )
+
+        info = {
+            "initial_success": bool(initial_success),
+            "resistor": self.resistor,
+            "capacitance_uf": self.capacitance_uf
+        }
+
+        return state, info
 
     # 11. 執行 Action
     def step(self, action):
@@ -180,11 +218,32 @@ class RC2ParameterEnv(gym.Env):
         vout = self.calculate_vout()
 
         # 第16課先使用最簡單的 Reward
+        
+        # 1. 電壓誤差
         error = abs(vout - self.target_voltage)
-        reward = -error
 
-        terminated = bool(error <= 0.1)
-        truncated = bool(self.steps >= self.max_steps)
+        # 2. 電容超出規格的懲罰
+        capacitor_penalty = 0.1 * max(
+            0, self.capacitance_uf - 8
+        )
+
+        # 3. 判斷兩個規格
+        voltage_ok = error <= 0.1
+        capacitor_ok = self.capacitance_uf <= 8
+
+        success = voltage_ok and capacitor_ok
+
+        # 4. 成功獎勵
+        bonus = 5.0 if success else 0.0
+
+        # 5. Reward
+        reward = -error - capacitor_penalty + bonus
+
+        # 6. 結束條件
+        terminated = bool(success)
+        truncated = bool(
+            self.steps >= self.max_steps and not terminated\
+        )
 
         state = self.get_state()
 
@@ -192,7 +251,11 @@ class RC2ParameterEnv(gym.Env):
             "resistor": self.resistor,
             "capacitance_uf": self.capacitance_uf,
             "vout": vout,
-            "error": error
+            "error": error,
+            "capacitor_penalty": capacitor_penalty,
+            "voltage_ok": voltage_ok,
+            "capacitor_ok": capacitor_ok,
+            "success": success
         }
 
         return state, reward, terminated, truncated, info
