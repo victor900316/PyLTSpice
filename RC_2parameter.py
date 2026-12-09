@@ -184,6 +184,18 @@ class RC2ParameterEnv(gym.Env):
         action = int(action)
         self.steps += 1
 
+        # 記錄修改前的電路品質
+        old_vout = self.calculate_vout()
+
+        old_error = abs(old_vout - self.target_voltage)
+
+        old_capacitor_penalty = 0.1 * max(
+            0, self.capacitance_uf - 8
+        )
+
+        phi_before = -(old_error + old_capacitor_penalty)
+
+
         if action == 0:
             self.resistor -= 200
 
@@ -219,7 +231,8 @@ class RC2ParameterEnv(gym.Env):
 
         # 第16課先使用最簡單的 Reward
         
-        # 1. 電壓誤差
+    
+        # 1. 計算修改後的電壓誤差
         error = abs(vout - self.target_voltage)
 
         # 2. 電容超出規格的懲罰
@@ -227,23 +240,36 @@ class RC2ParameterEnv(gym.Env):
             0, self.capacitance_uf - 8
         )
 
-        # 3. 判斷兩個規格
+        # 3. 成功判斷
         voltage_ok = error <= 0.1
         capacitor_ok = self.capacitance_uf <= 8
 
         success = voltage_ok and capacitor_ok
 
-        # 4. 成功獎勵
+        # 4. 原本的 Reward
         bonus = 5.0 if success else 0.0
 
-        # 5. Reward
-        reward = -error - capacitor_penalty + bonus
+        original_reward = -error - capacitor_penalty + bonus
 
-        # 6. 結束條件
+        # 5. 結束條件
         terminated = bool(success)
         truncated = bool(
-            self.steps >= self.max_steps and not terminated\
+            self.steps >= self.max_steps and not terminated
         )
+
+        # 6. Reward Shaping
+        gamma = 0.99
+
+        phi_after = -(error + capacitor_penalty)
+
+        # 成功終止時，終止狀態的 Potential 設為 0
+        if terminated:
+            phi_after = 0.0
+
+        shaping_reward = gamma * phi_after - phi_before
+
+        # 7. 最終 Reward
+        reward = original_reward + shaping_reward
 
         state = self.get_state()
 
@@ -255,39 +281,72 @@ class RC2ParameterEnv(gym.Env):
             "capacitor_penalty": capacitor_penalty,
             "voltage_ok": voltage_ok,
             "capacitor_ok": capacitor_ok,
-            "success": success
+            "success": success,
+            "original_reward": original_reward,
+            "shaping_reward": shaping_reward,
+            "phi_before": phi_before,
+            "phi_after": phi_after
         }
 
         return state, reward, terminated, truncated, info
 
 
 # 12. 手動測試
+# if __name__ == "__main__":
+
+#     env = RC2ParameterEnv()
+
+#     state, info = env.reset()
+
+#     print("初始 R1:", env.resistor)
+#     print("初始 C1:", env.capacitance_uf)
+#     print("初始 Vout:", round(env.calculate_vout(), 3))
+
+#     actions = [2, 1, 1]
+
+#     for action in actions:
+
+#         state, reward, terminated, truncated, info = env.step(action)
+
+#         print("----------------")
+#         print("Action:", action)
+#         print("R1:", info["resistor"])
+#         print("C1:", info["capacitance_uf"])
+#         print("Vout:", round(info["vout"], 3))
+#         print("Reward:", round(reward, 3))
+#         print("State:", state)
+
+#         if terminated or truncated:
+#             print("Episode 結束")
+#             break
+
+#     env.close()
+    
 if __name__ == "__main__":
 
     env = RC2ParameterEnv()
 
-    state, info = env.reset()
+    # 同一個起點，分別測試兩種 Action
+    for action in [1, 2]:
 
-    print("初始 R1:", env.resistor)
-    print("初始 C1:", env.capacitance_uf)
-    print("初始 Vout:", round(env.calculate_vout(), 3))
-
-    actions = [2, 1, 1]
-
-    for action in actions:
+        state, info = env.reset(
+            options={
+                "initial_resistor": 2000,
+                "initial_capacitance_uf": 10
+            }
+        )
 
         state, reward, terminated, truncated, info = env.step(action)
 
-        print("----------------")
+        print("----------------------")
         print("Action:", action)
         print("R1:", info["resistor"])
         print("C1:", info["capacitance_uf"])
         print("Vout:", round(info["vout"], 3))
-        print("Reward:", round(reward, 3))
-        print("State:", state)
-
-        if terminated or truncated:
-            print("Episode 結束")
-            break
+        print("Original Reward:", round(info["original_reward"], 3))
+        print("Shaping Reward:", round(info["shaping_reward"], 3))
+        print("Final Reward:", round(reward, 3))
+        print("Success:", info["success"])
 
     env.close()
+

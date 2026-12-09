@@ -42,7 +42,7 @@ model.learn(total_timesteps=5000)
 
 
 # 5. 儲存模型
-save_path = model_folder / "RC_PPO_2parameter_entropy_5000"
+save_path = model_folder / "RC_PPO_2parameter_shaping_5000"
 model.save(str(save_path))
 
 print("PPO 訓練完成！")

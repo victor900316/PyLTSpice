@@ -10,7 +10,7 @@ folder = Path(__file__).resolve().parent
 env = RC2ParameterEnv()
 
 model = PPO.load(
-    str(folder / "models" / "RC_PPO_2parameter_entropy_5000.zip")
+    str(folder / "models" / "RC_PPO_2parameter_shaping_5000.zip")
 )
 
 # 2. 五組測試條件
@@ -119,6 +119,51 @@ for r, c in test_states:
         print(f"Action {action}: {probability:.3f}")
 
     print("最高機率 Action:", probs.argmax())
+
+
+import numpy as np
+import torch
+
+print("\n===== 第24課 State 診斷 =====")
+
+# 不同電壓、不同電容規格的測試狀態
+test_cases = [
+    (1000, 5),    # 電壓明顯過高
+    (2000, 10),   # 電壓略高、C超標
+    (2400, 9),    # 電壓達標、C超標
+    (4000, 10),   # 電壓偏低、C超標
+    (5000, 20)    # 電壓明顯偏低、C超標
+]
+
+for r, c in test_cases:
+
+    # 指定初始電路
+    state, info = env.reset(
+        options={
+            "initial_resistor": r,
+            "initial_capacitance_uf": c
+        }
+    )
+
+    vout = env.calculate_vout()
+
+    # 有正負號的電壓誤差
+    voltage_error = vout - env.target_voltage
+
+    # 取得 PPO 的五種 Action 機率
+    obs_tensor, _ = model.policy.obs_to_tensor(state)
+
+    with torch.no_grad():
+        dist = model.policy.get_distribution(obs_tensor)
+        probs = dist.distribution.probs.cpu().numpy()[0]
+
+    print("----------------------")
+    print(f"R={r}Ω, C={c}µF")
+    print(f"Vout={vout:.3f}V")
+    print(f"Voltage Error={voltage_error:+.3f}V")
+    print("State:", np.round(state, 3))
+    print("Action 機率:", np.round(probs, 3))
+    print("最高機率 Action:", int(np.argmax(probs)))
 
 
 env.close()
