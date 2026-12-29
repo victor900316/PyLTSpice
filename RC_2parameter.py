@@ -322,31 +322,95 @@ class RC2ParameterEnv(gym.Env):
 
 #     env.close()
     
+
 if __name__ == "__main__":
 
     env = RC2ParameterEnv()
 
-    # 同一個起點，分別測試兩種 Action
-    for action in [1, 2]:
+    gamma = 0.99
 
+    # 兩條測試路徑
+    test_paths = {
+        "A_成功路徑": [2, 1],
+        "B_持續減少電容": [2] * 20
+    }
+
+    for path_name, actions in test_paths.items():
+
+        # 每條路徑都從相同條件出發
         state, info = env.reset(
             options={
-                "initial_resistor": 2000,
-                "initial_capacitance_uf": 10
+                "initial_resistor": 2400,
+                "initial_capacitance_uf": 9
             }
         )
 
-        state, reward, terminated, truncated, info = env.step(action)
+        original_return = 0.0
+        shaped_return = 0.0
+        invalid_count = 0
+        success = False
 
-        print("----------------------")
-        print("Action:", action)
-        print("R1:", info["resistor"])
-        print("C1:", info["capacitance_uf"])
-        print("Vout:", round(info["vout"], 3))
-        print("Original Reward:", round(info["original_reward"], 3))
-        print("Shaping Reward:", round(info["shaping_reward"], 3))
-        print("Final Reward:", round(reward, 3))
-        print("Success:", info["success"])
+        print("\n========================")
+        print("測試路徑:", path_name)
+
+        for t, action in enumerate(actions):
+
+            # 記錄動作之前的參數
+            old_r = env.resistor
+            old_c = env.capacitance_uf
+
+            state, reward, terminated, truncated, info = (
+                env.step(action)
+            )
+
+            # 檢查動作是否真正改變參數
+            if (
+                old_r == env.resistor
+                and old_c == env.capacitance_uf
+                and action != 4
+            ):
+                invalid_count += 1
+
+            # 計算兩種累積折扣 Reward
+            original_return += (
+                gamma ** t * info["original_reward"]
+            )
+
+            shaped_return += (
+                gamma ** t * reward
+            )
+
+            success = bool(info["success"])
+
+            print(
+                f"Step {t+1}: "
+                f"Action={action}, "
+                f"R={env.resistor}, "
+                f"C={env.capacitance_uf}, "
+                f"Vout={info['vout']:.3f}, "
+                f"Reward={reward:.3f}"
+            )
+
+            if terminated or truncated:
+                break
+
+        print("\n----- 路徑總結 -----")
+        print("成功:", success)
+        print("總步數:", env.steps)
+        print("無效 Action 次數:", invalid_count)
+        print("Terminated:", terminated)
+        print("Truncated:", truncated)
+        print("最後 Phi:", round(info["phi_after"], 3))
+
+        print(
+            "Original 累積 Reward:",
+            round(original_return, 3)
+        )
+
+        print(
+            "Shaping 累積 Reward:",
+            round(shaped_return, 3)
+        )
 
     env.close()
 
