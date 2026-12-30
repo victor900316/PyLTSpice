@@ -533,129 +533,231 @@ class MOSFETEnv(gym.Env):
 # 第29課 Part 2：Random Agent Baseline
 # ======================================
 
+# if __name__ == "__main__":
+
+#     env = MOSFETEnv()
+
+#     # 固定隨機種子，方便重現結果
+#     rng = np.random.default_rng(2026)sssssssss
+
+#     # 每組未達標初始電路重複20次
+#     repeats = 20
+
+#     # 1. 找出所有尚未成功的初始電路
+#     start_cases = []
+#     for w, l in env.all_designs:
+
+#         metrics = env.simulate(w, l)
+
+#         if not env.is_success(metrics):
+#             start_cases.append((w, l))
+
+#     # 2. 統計變數
+#     total_episodes = 0
+#     success_count = 0
+#     successful_steps = []
+#     all_steps = []
+#     invalid_count = 0
+
+#     action_counts = np.zeros(4, dtype=int)
+
+#     print("===== Random Agent Baseline =====")
+#     print("未達標初始組合:", len(start_cases))
+
+#     # 3. 每個起點重複測試
+#     for w, l in start_cases:
+
+#         case_success = 0
+
+#         for episode in range(repeats):
+
+#             state, info = env.reset(
+#                 options={
+#                     "initial_w": w,
+#                     "initial_l": l
+#                 }
+#             )
+
+#             total_episodes += 1
+
+#             # 4. Random Agent 持續選擇 Action
+#             for step in range(env.max_steps):
+
+#                 action = int(rng.integers(0, 4))
+
+#                 action_counts[action] += 1
+
+#                 state, reward, terminated, truncated, info = (
+#                     env.step(action)
+#                 )
+
+#                 if info["invalid_action"]:
+#                     invalid_count += 1
+
+#                 # 成功時停止回合
+#                 if terminated:
+#                     success_count += 1
+#                     case_success += 1
+#                     successful_steps.append(info["steps"])
+
+#                 if terminated or truncated:
+#                     break
+
+#             all_steps.append(info["steps"])
+
+#         print(
+#             f"起點 W={w:2}um, L={l}: "
+#             f"成功 {case_success}/{repeats} "
+#             f"({case_success/repeats*100:.1f}%)"
+#         )
+
+#     # ======================================
+#     # 5. 統計 Random Agent 結果
+#     # ======================================
+
+#     success_rate = (
+#         success_count / total_episodes * 100
+#     )
+
+#     avg_success_steps = (
+#         np.mean(successful_steps)
+#         if successful_steps else None
+#     )
+
+#     print("\n===== Random Agent 測試結果 =====")
+
+#     print("總測試回合:", total_episodes)
+#     print("成功次數:", success_count)
+#     print(f"成功率: {success_rate:.1f}%")
+
+#     if avg_success_steps is not None:
+#         print(
+#             "成功時平均步數:",
+#             round(avg_success_steps, 2)
+#         )
+#     else:
+#         print("成功時平均步數: N/A")
+
+#     print(
+#         "所有回合平均步數:",
+#         round(np.mean(all_steps), 2)
+#     )
+
+#     print("無效 Action 總數:", invalid_count)
+
+#     print("\nAction 分布:")
+
+#     for action in range(4):
+#         print(
+#             f"Action {action}: "
+#             f"{action_counts[action]} 次"
+#         )
+
+#     env.close()
+
+#     print("\nRandom Agent 測試完成！")
+
+
+# ======================================
+# 第29課 Part 4：Rule-Based Baseline
+# ======================================
+
 if __name__ == "__main__":
 
     env = MOSFETEnv()
 
-    # 固定隨機種子，方便重現結果
-    rng = np.random.default_rng(2026)
+    # 1. 找出所有符合規格的目標
+    feasible_designs = []
 
-    # 每組未達標初始電路重複20次
-    repeats = 20
-
-    # 1. 找出所有尚未成功的初始電路
+    # 2. 找出所有未達標的起點
     start_cases = []
 
     for w, l in env.all_designs:
 
         metrics = env.simulate(w, l)
 
-        if not env.is_success(metrics):
+        if env.is_success(metrics):
+            feasible_designs.append((w, l))
+        else:
             start_cases.append((w, l))
 
-    # 2. 統計變數
-    total_episodes = 0
+    print("===== Rule-Based Agent 測試 =====")
+    print("未達標初始組合:", len(start_cases))
+    print("符合規格的組合:", feasible_designs)
+
     success_count = 0
-    successful_steps = []
-    all_steps = []
+    total_steps = []
     invalid_count = 0
 
-    action_counts = np.zeros(4, dtype=int)
-
-    print("===== Random Agent Baseline =====")
-    print("未達標初始組合:", len(start_cases))
-
-    # 3. 每個起點重複測試
+    # 3. 使用相同的10組起點
     for w, l in start_cases:
 
-        case_success = 0
+        state, info = env.reset(
+            options={
+                "initial_w": w,
+                "initial_l": l
+            }
+        )
 
-        for episode in range(repeats):
+        # 理論最短路徑：到最近可行解的步數
+        min_steps = min(
+            abs(w - goal_w) // 10
+            + abs(l - goal_l)
+            for goal_w, goal_l in feasible_designs
+        )
 
-            state, info = env.reset(
-                options={
-                    "initial_w": w,
-                    "initial_l": l
-                }
-            )
+        success = False
 
-            total_episodes += 1
+        for step in range(env.max_steps):
 
-            # 4. Random Agent 持續選擇 Action
-            for step in range(env.max_steps):
+            # 規則一：功耗超標，就增加 L
+            if info["power_mw"] > env.max_power:
+                action = 3
 
-                action = int(rng.integers(0, 4))
+            # 規則二：增益不足，就增加 W
+            elif info["gain_db"] < env.target_gain:
+                action = 1
 
-                action_counts[action] += 1
-
-                state, reward, terminated, truncated, info = (
-                    env.step(action)
+            else:
+                # 目前12組設計不預期進入這裡
+                raise RuntimeError(
+                    "規則無法處理目前的電路狀態"
                 )
 
-                if info["invalid_action"]:
-                    invalid_count += 1
+            state, reward, terminated, truncated, info = (
+                env.step(action)
+            )
 
-                # 成功時停止回合
-                if terminated:
-                    success_count += 1
-                    case_success += 1
-                    successful_steps.append(info["steps"])
+            if info["invalid_action"]:
+                invalid_count += 1
 
-                if terminated or truncated:
-                    break
+            if terminated:
+                success = True
+                success_count += 1
 
-            all_steps.append(info["steps"])
+            if terminated or truncated:
+                break
+
+        total_steps.append(info["steps"])
 
         print(
-            f"起點 W={w:2}um, L={l}: "
-            f"成功 {case_success}/{repeats} "
-            f"({case_success/repeats*100:.1f}%)"
+            f"起點 W={w:2}, L={l} | "
+            f"實際步數={info['steps']} | "
+            f"最短步數={min_steps} | "
+            f"Success={success}"
         )
 
-    # ======================================
-    # 5. 統計 Random Agent 結果
-    # ======================================
-
+    # 4. 統計結果
     success_rate = (
-        success_count / total_episodes * 100
+        success_count / len(start_cases) * 100
     )
 
-    avg_success_steps = (
-        np.mean(successful_steps)
-        if successful_steps else None
-    )
-
-    print("\n===== Random Agent 測試結果 =====")
-
-    print("總測試回合:", total_episodes)
+    print("\n===== Rule-Based 最終結果 =====")
+    print("測試起點:", len(start_cases))
     print("成功次數:", success_count)
     print(f"成功率: {success_rate:.1f}%")
-
-    if avg_success_steps is not None:
-        print(
-            "成功時平均步數:",
-            round(avg_success_steps, 2)
-        )
-    else:
-        print("成功時平均步數: N/A")
-
-    print(
-        "所有回合平均步數:",
-        round(np.mean(all_steps), 2)
-    )
-
-    print("無效 Action 總數:", invalid_count)
-
-    print("\nAction 分布:")
-
-    for action in range(4):
-        print(
-            f"Action {action}: "
-            f"{action_counts[action]} 次"
-        )
+    print("平均步數:", round(np.mean(total_steps), 2))
+    print("無效 Action:", invalid_count)
 
     env.close()
-
-    print("\nRandom Agent 測試完成！")
-
 
