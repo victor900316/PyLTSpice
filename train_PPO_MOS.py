@@ -195,3 +195,4 @@ print("\n平均成功率:", round(np.mean(rates), 2), "%")
 print("成功率標準差:", round(np.std(rates), 2))
 
 test_env.close()
+
