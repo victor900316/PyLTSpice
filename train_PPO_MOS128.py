@@ -18,7 +18,7 @@ model_folder = folder / "models"
 model_folder.mkdir(exist_ok=True)
 
 model_path = (
-    model_folder / "MOS_PPO128_seed42_20000"
+    model_folder / "MOS_PPO128_seed2026_20000"
 )
 
 
@@ -43,7 +43,7 @@ model = PPO(
     "MlpPolicy",
     train_env,
     verbose=0,
-    seed=42,
+    seed=2026,
     learning_rate=0.0003,
     n_steps=128,
     batch_size=64,

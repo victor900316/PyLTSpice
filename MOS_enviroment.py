@@ -1815,166 +1815,850 @@ class MOSFET128Env(MOSFETEnv):
 # 第30課 Part 8：Rule-Based Baseline
 # ======================================
 
+# if __name__ == "__main__":
+
+#     env = MOSFET128Env()
+
+#     # 1. 找出未達標起點與全域最佳功耗
+#     start_cases = []
+#     feasible_powers = []
+
+#     for w, l in env.all_designs:
+
+#         metrics = env.simulate(w, l)
+
+#         if env.is_success(metrics):
+#             feasible_powers.append(metrics["power_mw"])
+#         else:
+#             start_cases.append((w, l))
+
+#     optimal_power = min(feasible_powers)
+
+#     # 2. 統計變數
+#     success_count = 0
+#     optimal_count = 0
+#     invalid_count = 0
+
+#     best_powers = []
+#     first_success_steps = []
+#     action_counts = np.zeros(5, dtype=int)
+
+#     print("===== Rule-Based 128組測試 =====")
+#     print("未達標起點:", len(start_cases))
+
+#     # 3. 測試全部116組起點
+#     for w, l in start_cases:
+
+#         state, info = env.reset(
+#             options={
+#                 "initial_w": w,
+#                 "initial_l": l
+#             }
+#         )
+
+#         first_success = None
+
+#         for step in range(env.max_steps):
+
+#             # 增益不足：優先增加 W
+#             if info["gain_db"] < env.target_gain:
+
+#                 if env.W < max(env.W_values):
+#                     action = 1
+#                 else:
+#                     action = 2
+
+#             # 功耗超標或工作區域不符
+#             elif (
+#                 info["power_mw"] > env.max_power
+#                 or not info["saturation"]
+#             ):
+
+#                 if env.L < max(env.L_values):
+#                     action = 3
+#                 else:
+#                     action = 0
+
+#             # 已符合規格：保持不變
+#             else:
+#                 action = 4
+
+#             action_counts[action] += 1
+
+#             state, reward, terminated, truncated, info = (
+#                 env.step(action)
+#             )
+
+#             if info["invalid_action"]:
+#                 invalid_count += 1
+
+#             if info["success"] and first_success is None:
+#                 first_success = info["steps"]
+
+#             if terminated or truncated:
+#                 break
+
+#         # 4. 統計每回合最佳設計
+#         if info["success"]:
+
+#             success_count += 1
+
+#             power = float(info["best_power_mw"])
+#             best_powers.append(power)
+#             first_success_steps.append(first_success)
+
+#             if np.isclose(
+#                 power,
+#                 optimal_power,
+#                 atol=1e-5,
+#                 rtol=0
+#             ):
+#                 optimal_count += 1
+
+#     # ======================================
+#     # 5. 顯示測試結果
+#     # ======================================
+
+#     total_cases = len(start_cases)
+
+#     print("\n===== Rule-Based128 最終測試結果 =====")
+
+#     print("測試起點:", total_cases)
+#     print("成功次數:", success_count)
+#     print(
+#         "成功率:",
+#         f"{success_count / total_cases * 100:.1f}%"
+#     )
+
+#     print("找到全域最佳解次數:", optimal_count)
+#     print(
+#         "全域最佳解命中率:",
+#         f"{optimal_count / total_cases * 100:.1f}%"
+#     )
+
+#     if best_powers:
+
+#         avg_power = float(np.mean(best_powers))
+
+#         print(
+#             "成功回合平均最佳功耗:",
+#             round(avg_power, 4),
+#             "mW"
+#         )
+
+#         print(
+#             "平均首次達標步數:",
+#             round(float(np.mean(first_success_steps)), 2)
+#         )
+
+#         gap = (
+#             (avg_power - optimal_power)
+#             / optimal_power * 100
+#         )
+
+#         print(
+#             "平均功耗差距:",
+#             round(float(gap), 2),
+#             "%"
+#         )
+
+#     else:
+#         print("沒有成功回合")
+
+#     print("無效 Action 次數:", invalid_count)
+
+#     print("\nAction 分布:")
+
+#     for action in range(5):
+#         print(
+#             f"Action {action}: "
+#             f"{action_counts[action]} 次"
+#         )
+
+#     env.close()
+
+#     print("\nRule-Based128 測試完成！")
+
+
+# ===========================================
+# 第30課 Part 10：三個PPO模型逐起點分析
+# ===========================================
+
+# if __name__ == "__main__":
+
+#     import csv
+#     from stable_baselines3 import PPO
+
+#     folder = Path(__file__).resolve().parent
+#     model_folder = folder / "models"
+
+#     env = MOSFET128Env()
+
+#     # =======================================
+#     # 1. 從CSV還原128組模擬結果到Cache
+#     # =======================================
+
+#     csv_path = folder / "MOS_128_results.csv"
+
+#     with csv_path.open(
+#         "r", encoding="utf-8-sig", newline=""
+#     ) as file:
+
+#         reader = csv.DictReader(file)
+
+#         for row in reader:
+
+#             w = int(float(row["W"]))
+#             l = float(row["L"])
+#             vout = float(row["Vout"])
+
+#             id_a = (env.VDD - vout) / env.RD
+
+#             env.cache[(w, l)] = {
+#                 "gain_db": float(row["Gain"]),
+#                 "power_mw": float(row["Power"]),
+#                 "vout_dc": vout,
+#                 "id_ma": id_a * 1000,
+#                 "saturation": bool(vout >= 0.5)
+#             }
+
+#     assert len(env.cache) == 128
+
+#     print("已載入128組模擬資料")
+
+#     # =======================================
+#     # 2. 建立未達標起點與全域最佳值
+#     # =======================================
+
+#     start_cases = []
+#     feasible_powers = []
+
+#     for w, l in env.all_designs:
+
+#         m = env.simulate(w, l)
+
+#         if env.is_success(m):
+#             feasible_powers.append(m["power_mw"])
+#         else:
+#             start_cases.append((w, l))
+
+#     optimal_power = min(feasible_powers)
+
+#     print("測試起點數:", len(start_cases))
+#     print("全域最佳功耗:", round(optimal_power, 4))
+
+#     # =======================================
+#     # 3. 載入三個已訓練模型
+#     # =======================================
+
+#     seeds = [42, 123, 2026]
+
+#     records = []
+
+#     for seed in seeds:
+
+#         model_path = (
+#             model_folder /
+#             f"MOS_PPO128_seed{seed}_20000.zip"
+#         )
+
+#         model = PPO.load(
+#             str(model_path), device="cpu"
+#         )
+
+#         success_count = 0
+#         optimal_count = 0
+
+#         # ===================================
+#         # 4. 從全部116組起點測試
+#         # ===================================
+
+#         for w, l in start_cases:
+
+#             state, info = env.reset(
+#                 options={
+#                     "initial_w": w,
+#                     "initial_l": l
+#                 }
+#             )
+
+#             first_success_step = None
+
+#             for step in range(env.max_steps):
+
+#                 action, _ = model.predict(
+#                     state, deterministic=True
+#                 )
+
+#                 state, reward, terminated, truncated, info = (
+#                     env.step(int(action))
+#                 )
+
+#                 if (
+#                     info["success"]
+#                     and first_success_step is None
+#                 ):
+#                     first_success_step = info["steps"]
+
+#                 if terminated or truncated:
+#                     break
+
+#             success = bool(info["success"])
+#             best = info["best_design"]
+#             power = info["best_power_mw"]
+
+#             hit = (
+#                 power is not None
+#                 and np.isclose(
+#                     power, optimal_power,
+#                     atol=1e-5, rtol=0
+#                 )
+#             )
+
+#             success_count += int(success)
+#             optimal_count += int(hit)
+
+#             records.append({
+#                 "Seed": seed,
+#                 "Initial_W": w,
+#                 "Initial_L": l,
+#                 "Success": success,
+#                 "Best_W": best[0] if best else "",
+#                 "Best_L": best[1] if best else "",
+#                 "Best_Power": power if power is not None else "",
+#                 "Optimal_Hit": bool(hit),
+#                 "First_Success_Step": (
+#                     first_success_step
+#                     if first_success_step is not None
+#                     else ""
+#                 )
+#             })
+
+#         print(
+#             f"Seed {seed}: "
+#             f"Success={success_count}/116, "
+#             f"Optimal={optimal_count}/116"
+#         )
+
+#     # =======================================
+#     # 5. 儲存所有逐起點結果
+#     # =======================================
+
+#     output_path = (
+#         folder / "MOS_PPO128_comparison.csv"
+#     )
+
+#     with output_path.open(
+#         "w", encoding="utf-8-sig", newline=""
+#     ) as file:
+
+#         writer = csv.DictWriter(
+#             file, fieldnames=list(records[0].keys())
+#         )
+
+#         writer.writeheader()
+#         writer.writerows(records)
+
+#     print("\n===== 完成 =====")
+#     print("總記錄數:", len(records))
+#     print("CSV位置:", output_path)
+
+#     env.close()
+
+
+# ======================================
+# 第31課 Part 1：分析困難初始狀態
+# ======================================
+
+# if __name__ == "__main__":
+
+#     import csv
+#     from collections import defaultdict
+
+#     folder = Path(__file__).resolve().parent
+#     csv_path = folder / "MOS_PPO128_comparison.csv"
+
+#     # 1. 讀取三個 PPO 模型的評估結果
+#     cases = defaultdict(list)
+
+#     with csv_path.open(
+#         "r", encoding="utf-8-sig", newline=""
+#     ) as file:
+
+#         reader = csv.DictReader(file)
+
+#         for row in reader:
+
+#             initial = (
+#                 float(row["Initial_W"]),
+#                 float(row["Initial_L"])
+#             )
+
+#             cases[initial].append({
+#                 "seed": int(row["Seed"]),
+#                 "power": float(row["Best_Power"]),
+#                 "hit": (
+#                     row["Optimal_Hit"].strip().lower()
+#                     == "true"
+#                 ),
+#                 "steps": int(row["First_Success_Step"])
+#             })
+
+#     # ======================================
+#     # 2. 統計每組起點的最佳解命中次數
+#     # ======================================
+
+#     hit_distribution = {
+#         0: 0,
+#         1: 0,
+#         2: 0,
+#         3: 0
+#     }
+
+#     difficult_cases = []
+
+#     for initial, records in cases.items():
+
+#         hits = sum(r["hit"] for r in records)
+
+#         hit_distribution[hits] += 1
+
+#         avg_power = sum(
+#             r["power"] for r in records
+#         ) / len(records)
+
+#         if hits == 0:
+#             difficult_cases.append(
+#                 (initial, avg_power)
+#             )
+
+#     print("===== 第31課 PPO 困難起點分析 =====")
+#     print("初始設計總數:", len(cases))
+
+#     for hits in range(4):
+#         print(
+#             f"{hits}/3 個模型找到最佳解："
+#             f"{hit_distribution[hits]} 組起點"
+#         )
+
+#     # ======================================
+#     # 3. 列出最困難的10組初始電路
+#     # ======================================
+
+#     difficult_cases.sort(
+#         key=lambda x: x[1],
+#         reverse=True
+#     )
+
+#     print("\n===== 最困難的前10組起點 =====")
+
+#     for initial, avg_power in difficult_cases[:10]:
+
+#         w, l = initial
+
+#         print(
+#             f"W={w:g}um, "
+#             f"L={l:g}um, "
+#             f"三個模型平均最佳功耗="
+#             f"{avg_power:.4f}mW"
+#         )
+
+#     print("\n第31課 Part 1 完成！")
+
+
+# ======================================
+# 第31課 Part 2：PPO Action 路徑分析
+# ======================================
+
+# if __name__ == "__main__":
+
+#     import csv
+#     from stable_baselines3 import PPO
+
+#     folder = Path(__file__).resolve().parent
+#     env = MOSFET128Env()
+
+#     # 1. 使用已儲存的128組模擬資料
+#     csv_path = folder / "MOS_128_results.csv"
+
+#     with csv_path.open(
+#         "r", encoding="utf-8-sig", newline=""
+#     ) as file:
+
+#         reader = csv.DictReader(file)
+
+#         for row in reader:
+
+#             w = int(float(row["W"]))
+#             l = float(row["L"])
+#             vout = float(row["Vout"])
+
+#             id_a = (env.VDD - vout) / env.RD
+
+#             env.cache[(w, l)] = {
+#                 "gain_db": float(row["Gain"]),
+#                 "power_mw": float(row["Power"]),
+#                 "vout_dc": vout,
+#                 "id_ma": id_a * 1000,
+#                 "saturation": bool(vout >= 0.5)
+#             }
+
+#     assert len(env.cache) == 128
+
+#     # 2. 固定同一組困難起點
+#     initial_w = 5
+#     initial_l = 2.5
+
+#     print("===== 第31課 PPO Action 路徑 =====")
+#     print(f"初始 W={initial_w}, L={initial_l}")
+
+#     # 3. 比較三個模型
+#     for seed in [42, 123, 2026]:
+
+#         model_path = (
+#             folder / "models" /
+#             f"MOS_PPO128_seed{seed}_20000.zip"
+#         )
+
+#         model = PPO.load(
+#             str(model_path),
+#             device="cpu"
+#         )
+
+#         state, info = env.reset(
+#             options={
+#                 "initial_w": initial_w,
+#                 "initial_l": initial_l
+#             }
+#         )
+
+#         actions = []
+#         improvements = []
+#         visited = {(env.W, env.L)}
+#         repeated_states = 0
+#         first_success = None
+
+#         # 4. 記錄20步內的行為
+#         for step in range(env.max_steps):
+
+#             action, _ = model.predict(
+#                 state,
+#                 deterministic=True
+#             )
+
+#             action = int(action)
+#             actions.append(action)
+
+#             previous_best = info["best_power_mw"]
+
+#             state, reward, terminated, truncated, info = (
+#                 env.step(action)
+#             )
+
+#             design = (info["W"], info["L"])
+
+#             if design in visited:
+#                 repeated_states += 1
+
+#             visited.add(design)
+
+#             if info["success"] and first_success is None:
+#                 first_success = info["steps"]
+
+#             new_best = info["best_power_mw"]
+
+#             if new_best is not None and (
+#                 previous_best is None
+#                 or new_best < previous_best - 1e-8
+#             ):
+#                 improvements.append(
+#                     (
+#                         info["steps"],
+#                         design,
+#                         round(float(new_best), 4)
+#                     )
+#                 )
+
+#             if terminated or truncated:
+#                 break
+
+#         # 5. 只輸出關鍵資訊
+#         print(f"\n===== Seed {seed} =====")
+
+#         print("Action 路徑:", actions)
+
+#         print("首次達標步數:", first_success)
+
+#         print("最佳解更新紀錄:")
+#         for record in improvements:
+#             print("  Step, 設計, Power =", record)
+
+#         print("最終最佳設計:", info["best_design"])
+#         print(
+#             "最終最佳功耗:",
+#             round(float(info["best_power_mw"]), 4)
+#             if info["best_power_mw"] is not None
+#             else None
+#         )
+
+#         print("重複造訪狀態次數:", repeated_states)
+
+#     env.close()
+
+#     print("\nAction 路徑分析完成！")
+
+
+# ======================================
+# 第31課 Part 3：Reward 路徑比較
+# ======================================
+
+# if __name__ == "__main__":
+
+#     import csv
+
+#     env = MOSFET128Env()
+
+#     folder = Path(__file__).resolve().parent
+#     csv_path = folder / "MOS_128_results.csv"
+
+#     # ==================================
+#     # 1. 載入128組模擬結果
+#     # ==================================
+
+#     with csv_path.open(
+#         "r", encoding="utf-8-sig", newline=""
+#     ) as file:
+
+#         reader = csv.DictReader(file)
+
+#         for row in reader:
+
+#             w = int(float(row["W"]))
+#             l = float(row["L"])
+#             vout = float(row["Vout"])
+
+#             id_a = (env.VDD - vout) / env.RD
+
+#             env.cache[(w, l)] = {
+#                 "gain_db": float(row["Gain"]),
+#                 "power_mw": float(row["Power"]),
+#                 "vout_dc": vout,
+#                 "id_ma": id_a * 1000,
+#                 "saturation": bool(vout >= 0.5)
+#             }
+
+#     print("已載入模擬資料:", len(env.cache))
+
+#     # ==================================
+#     # 2. 設定三條測試路徑
+#     # ==================================
+
+#     test_paths = {
+#         "A_PPO重複移動":
+#             [1] * 7 + [0, 1] * 6 + [0],
+
+#         "B_達標後保持":
+#             [1] * 6 + [4] * 14,
+
+#         "C_最低功耗路徑":
+#             [1] * 4 + [2] + [4] * 15
+#     }
+
+#     gamma = 0.99
+
+#     # ==================================
+#     # 3. 測試每一條路徑
+#     # ==================================
+
+#     for name, actions in test_paths.items():
+
+#         state, info = env.reset(
+#             options={
+#                 "initial_w": 5,
+#                 "initial_l": 2.5
+#             }
+#         )
+
+#         total_reward = 0.0
+#         first_success = None
+
+#         print("\n========================")
+#         print("路徑:", name)
+
+#         for t, action in enumerate(actions):
+
+#             state, reward, terminated, truncated, info = (
+#                 env.step(action)
+#             )
+
+#             # 折扣累積Reward
+#             total_reward += (
+#                 gamma ** t
+#             ) * reward
+
+#             if info["success"] and first_success is None:
+#                 first_success = info["steps"]
+
+#             if terminated or truncated:
+#                 break
+
+#         print("首次成功步數:", first_success)
+#         print("最終 W:", info["W"])
+#         print("最終 L:", info["L"])
+#         print("最佳設計:", info["best_design"])
+
+#         print(
+#             "最佳功耗:",
+#             round(info["best_power_mw"], 4)
+#             if info["best_power_mw"] is not None
+#             else None
+#         )
+
+#         print(
+#             "折扣累積 Reward:",
+#             round(total_reward, 4)
+#         )
+
+#         print("執行步數:", info["steps"])
+#         print("Truncated:", truncated)
+
+#     env.close()
+
+#     print("\nReward 路徑比較完成！")
+
+
+# ======================================
+# 第31課 Part 4：PPO Action 機率分析
+# ======================================
+
 if __name__ == "__main__":
 
+    import csv
+    import torch
+    from stable_baselines3 import PPO
+
+    folder = Path(__file__).resolve().parent
     env = MOSFET128Env()
 
-    # 1. 找出未達標起點與全域最佳功耗
-    start_cases = []
-    feasible_powers = []
+    # 1. 載入128組模擬結果
+    csv_path = folder / "MOS_128_results.csv"
 
-    for w, l in env.all_designs:
+    with csv_path.open(
+        "r", encoding="utf-8-sig", newline=""
+    ) as file:
 
-        metrics = env.simulate(w, l)
+        reader = csv.DictReader(file)
 
-        if env.is_success(metrics):
-            feasible_powers.append(metrics["power_mw"])
-        else:
-            start_cases.append((w, l))
+        for row in reader:
 
-    optimal_power = min(feasible_powers)
+            w = int(float(row["W"]))
+            l = float(row["L"])
+            vout = float(row["Vout"])
 
-    # 2. 統計變數
-    success_count = 0
-    optimal_count = 0
-    invalid_count = 0
+            id_a = (env.VDD - vout) / env.RD
 
-    best_powers = []
-    first_success_steps = []
-    action_counts = np.zeros(5, dtype=int)
+            env.cache[(w, l)] = {
+                "gain_db": float(row["Gain"]),
+                "power_mw": float(row["Power"]),
+                "vout_dc": vout,
+                "id_ma": id_a * 1000,
+                "saturation": bool(vout >= 0.5)
+            }
 
-    print("===== Rule-Based 128組測試 =====")
-    print("未達標起點:", len(start_cases))
+    assert len(env.cache) == 128
 
-    # 3. 測試全部116組起點
-    for w, l in start_cases:
+    # 2. 建立兩個測試 State
+    test_states = {}
+
+    for steps in [4, 6]:
 
         state, info = env.reset(
             options={
-                "initial_w": w,
-                "initial_l": l
+                "initial_w": 5,
+                "initial_l": 2.5
             }
         )
 
-        first_success = None
-
-        for step in range(env.max_steps):
-
-            # 增益不足：優先增加 W
-            if info["gain_db"] < env.target_gain:
-
-                if env.W < max(env.W_values):
-                    action = 1
-                else:
-                    action = 2
-
-            # 功耗超標或工作區域不符
-            elif (
-                info["power_mw"] > env.max_power
-                or not info["saturation"]
-            ):
-
-                if env.L < max(env.L_values):
-                    action = 3
-                else:
-                    action = 0
-
-            # 已符合規格：保持不變
-            else:
-                action = 4
-
-            action_counts[action] += 1
-
+        # 連續增加W
+        for _ in range(steps):
             state, reward, terminated, truncated, info = (
-                env.step(action)
+                env.step(1)
             )
 
-            if info["invalid_action"]:
-                invalid_count += 1
+        test_states[steps] = state.copy()
 
-            if info["success"] and first_success is None:
-                first_success = info["steps"]
+        print(
+            f"State {steps}: "
+            f"W={info['W']}, L={info['L']}, "
+            f"Best Power={info['best_power_mw']}"
+        )
 
-            if terminated or truncated:
-                break
+    # 3. 載入三個模型並讀取Action機率
+    action_names = [
+        "W-5",
+        "W+5",
+        "L-0.5",
+        "L+0.5",
+        "Hold"
+    ]
 
-        # 4. 統計每回合最佳設計
-        if info["success"]:
+    for seed in [42, 123, 2026]:
 
-            success_count += 1
+        model_path = (
+            folder / "models" /
+            f"MOS_PPO128_seed{seed}_20000.zip"
+        )
 
-            power = float(info["best_power_mw"])
-            best_powers.append(power)
-            first_success_steps.append(first_success)
+        model = PPO.load(
+            str(model_path),
+            device="cpu"
+        )
 
-            if np.isclose(
-                power,
-                optimal_power,
-                atol=1e-5,
-                rtol=0
+        print(f"\n===== Seed {seed} =====")
+
+        for steps, state in test_states.items():
+
+            # 將State轉成PyTorch Tensor
+            obs_tensor, _ = (
+                model.policy.obs_to_tensor(state)
+            )
+
+            # 取得Policy輸出的Action機率
+            with torch.no_grad():
+
+                distribution = (
+                    model.policy.get_distribution(
+                        obs_tensor
+                    )
+                )
+
+                probabilities = (
+                    distribution.distribution.probs
+                    .cpu()
+                    .numpy()[0]
+                )
+
+            chosen_action = int(
+                np.argmax(probabilities)
+            )
+
+            print(
+                f"\nState Step {steps} "
+                f"最偏好的Action: {chosen_action}"
+            )
+
+            for action, probability in enumerate(
+                probabilities
             ):
-                optimal_count += 1
 
-    # ======================================
-    # 5. 顯示測試結果
-    # ======================================
-
-    total_cases = len(start_cases)
-
-    print("\n===== Rule-Based128 最終測試結果 =====")
-
-    print("測試起點:", total_cases)
-    print("成功次數:", success_count)
-    print(
-        "成功率:",
-        f"{success_count / total_cases * 100:.1f}%"
-    )
-
-    print("找到全域最佳解次數:", optimal_count)
-    print(
-        "全域最佳解命中率:",
-        f"{optimal_count / total_cases * 100:.1f}%"
-    )
-
-    if best_powers:
-
-        avg_power = float(np.mean(best_powers))
-
-        print(
-            "成功回合平均最佳功耗:",
-            round(avg_power, 4),
-            "mW"
-        )
-
-        print(
-            "平均首次達標步數:",
-            round(float(np.mean(first_success_steps)), 2)
-        )
-
-        gap = (
-            (avg_power - optimal_power)
-            / optimal_power * 100
-        )
-
-        print(
-            "平均功耗差距:",
-            round(float(gap), 2),
-            "%"
-        )
-
-    else:
-        print("沒有成功回合")
-
-    print("無效 Action 次數:", invalid_count)
-
-    print("\nAction 分布:")
-
-    for action in range(5):
-        print(
-            f"Action {action}: "
-            f"{action_counts[action]} 次"
-        )
+                print(
+                    f"Action {action} "
+                    f"({action_names[action]}): "
+                    f"{probability*100:.2f}%"
+                )
 
     env.close()
 
-    print("\nRule-Based128 測試完成！")
+    print("\nAction 機率分析完成！")
+
+
